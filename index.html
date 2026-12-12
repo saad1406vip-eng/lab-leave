@@ -2,6 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="UTF-8">
+    <script src="/LAB-ADMIN-DB/sync.js?v=2" data-app="lab-leave" data-keys="labLeaveState_v10" data-lock="1"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Lab Leave - إجازات المختبر</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -383,5 +384,6 @@
 
 <!-- ملف الجافاسكربت الموحد -->
 <script src="script.js"></script>
+<script>window.LabSyncSeed = function () { if (typeof saveState === 'function') saveState(); };</script>
 </body>
 </html>
