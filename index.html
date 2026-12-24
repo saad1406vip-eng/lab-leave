@@ -32,7 +32,7 @@
   <div class="card">
     <h2><span class="num">1</span> رفع الجداول الشهرية</h2>
     <div class="alert info" style="margin-top:0;">
-      يمكنك رفع <b>ملفات متعددة</b> دفعة واحدة. سيتم استنتاج الشهر من اسم الملف تلقائياً (مثال: <code>Laboratory_Schedule_11-2026.csv</code>).
+      <b>🔗 الجداول تُجلب تلقائياً من تطبيق جدول المختبر</b> عند فتح التطبيق، فأي تعديل في الجدول يظهر هنا مباشرة. ورفع ملفات الإكسل باقٍ كخيار احتياطي.<br>يمكنك رفع <b>ملفات متعددة</b> دفعة واحدة. سيتم استنتاج الشهر من اسم الملف تلقائياً (مثال: <code>Laboratory_Schedule_11-2026.csv</code>).
     </div>
     <div class="file-upload">
       <input type="file" id="scheduleFile" accept=".csv,.txt,.xlsx,.xls" multiple onchange="handleScheduleUpload(event)">
@@ -40,6 +40,7 @@
       <div class="hint">الصيغ المدعومة: .csv، .txt، .xlsx، .xls — يمكن اختيار عدة ملفات</div>
     </div>
     <div class="row" style="margin-top:12px;">
+      <button class="success" onclick="syncFromScheduleApp(true)">🔗 جلب من تطبيق جدول المختبر</button>
       <button class="ghost" onclick="loadSampleSchedule()">📥 جدول تجريبي</button>
       <button class="danger" onclick="clearAllSchedules()">🗑️ مسح كل الجداول</button>
     </div>
@@ -132,10 +133,8 @@
     <div class="settings-tabs">
       <button class="settings-tab active" onclick="switchTab('employees')">👥 الموظفون</button>
       <button class="settings-tab" onclick="switchTab('sections')">📂 الأقسام</button>
-      <button class="settings-tab" onclick="switchTab('groups')">📊 القروبات</button>
       <button class="settings-tab" onclick="switchTab('schedules')">📅 الجداول</button>
       <button class="settings-tab" onclick="switchTab('rotation')">🔄 الروتيشن</button>
-      <button class="settings-tab" onclick="switchTab('editRotation')">✏️ تعديل الروتيشن</button>
       <button class="settings-tab" onclick="switchTab('ramadan')">🌙 رمضان</button>
     </div>
     
@@ -151,11 +150,7 @@
       <div id="sectionsList"></div>
     </div>
     
-    <div class="settings-tab-content" id="tab-groups">
-      <div class="alert info">إدارة القروبات (إضافة، تعديل، حذف).</div>
-      <button class="success" onclick="openAddGroup()" style="width:100%; margin-bottom:10px;">➕ إضافة قروب جديد</button>
-      <div id="groupsList"></div>
-    </div>
+
     
     <div class="settings-tab-content" id="tab-schedules">
       <div class="alert info">عرض وإدارة الجداول الشهرية المرفوعة.</div>
@@ -167,16 +162,7 @@
       <div class="rotation-view" id="rotationView"></div>
     </div>
     
-    <div class="settings-tab-content" id="tab-editRotation">
-      <div class="alert info">اختر الشهر لتعديل شفتاته.</div>
-      <div class="month-selector" id="monthSelector"></div>
-      <div id="monthEditPanels"></div>
-      <div class="row" style="margin-top:15px;">
-        <button class="success" onclick="saveRotationEdits()" style="width:100%;">💾 حفظ التعديلات</button>
-        <button class="ghost" onclick="resetRotationToDefault()" style="width:100%;">🔄 استعادة الافتراضي</button>
-      </div>
-      <div id="rotationEditStatus"></div>
-    </div>
+
     
     <div class="settings-tab-content" id="tab-ramadan">
       <div class="alert info">أوقات شفتات رمضان (6 ساعات).</div>
@@ -289,10 +275,6 @@
         <label>القسم *</label>
         <select id="empFormSection"></select>
       </div>
-      <div class="form-field">
-        <label>القروب (اختياري)</label>
-        <select id="empFormGroup"><option value="">بدون قروب</option></select>
-      </div>
     </div>
     <div class="row" style="margin-top:15px;">
       <button class="success" onclick="saveEmployee()" style="width:100%;">💾 حفظ</button>
@@ -327,26 +309,7 @@
   </div>
 </div>
 
-<!-- نافذة إضافة/تعديل قروب -->
-<div class="modal-overlay" id="groupFormModal">
-  <div class="modal" style="max-width:600px;">
-    <h3>
-      <span id="groupFormTitle">➕ إضافة قروب</span>
-      <button class="close-x" onclick="closeGroupForm()">✖</button>
-    </h3>
-    <div class="form-grid full">
-      <div class="form-field">
-        <label>اسم القروب *</label>
-        <input type="text" id="groupFormName" placeholder="مثال: القروب 4">
-      </div>
-    </div>
-    <div class="row" style="margin-top:15px;">
-      <button class="success" onclick="saveGroup()" style="width:100%;">💾 حفظ</button>
-      <button class="ghost" onclick="closeGroupForm()" style="width:100%;">إلغاء</button>
-    </div>
-    <div id="groupFormStatus"></div>
-  </div>
-</div>
+
 
 <!-- نافذة الاكتشاف -->
 <div class="modal-overlay" id="newDetectedModal">

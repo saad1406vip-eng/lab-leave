@@ -68,7 +68,7 @@ const DEFAULT_EMPLOYEES = [
 ];
 
 /* ===== تحديث بيانات الموظفين (مطابقة ملف الإكسل الرسمي) ===== */
-const DATA_VERSION = 3;
+const DATA_VERSION = 4;
 const ID_MIGRATIONS = { "01231051": "0123105", "01231243": "0123124" };
 const CSVID_MIGRATIONS = { "665540": "66540" };
 
@@ -111,7 +111,13 @@ const SECTION_RENAMES = {
   "CHEM/REC": "VIRO & REC",
   "CHEM/VIRO/HERMONE": "CHEM & HORM",
   "BB/HEMA": "B/B & HEMA",
-  "MICRO/PARA": "MICRO & PARA"
+  "MICRO/PARA": "MICRO & PARA",
+  // مسميات جدول 2027 ← مجموعة التغطية الصباحية
+  "HEAD OF DEPT": "VIRO & REC",
+  "SUPV. & REC": "VIRO & REC",
+  "VIRO & SERO": "VIRO & REC",
+  "HORMONES": "CHEM & HORM",
+  "CHEMISTRY": "CHEM & HORM"
 };
 
 // الروتيشن للعرض فقط — فحص الإجازات يعتمد على الجدول الشهري المرفوع نفسه
@@ -159,8 +165,26 @@ function getCoverSections() { return state.coverSections || DEFAULT_COVER_SECTIO
 function migrateData() {
   if ((state.dataVersion || 1) >= DATA_VERSION) return;
   if ((state.dataVersion || 1) < 2) migrateToV2();
-  migrateToV3();
+  if ((state.dataVersion || 1) < 3) migrateToV3();
+  migrateToV4();
   state.dataVersion = DATA_VERSION;
+}
+
+/* v4: أقسام جدول 2027 (HEAD OF DEPT، CHEMISTRY ...) تُضم لمجموعات التغطية بدل أقسام منفصلة */
+function migrateToV4() {
+  const ren = n => SECTION_RENAMES[n] || n;
+  if (state.sections) Object.keys(SECTION_RENAMES).forEach(k => { if (state.sections[k] && state.sections[ren(k)]) delete state.sections[k]; });
+  Object.values(state.schedules || {}).forEach(s => {
+    if (!s.empSections) return;
+    if (!s.empSecRaw) s.empSecRaw = Object.assign({}, s.empSections);
+    Object.keys(s.empSections).forEach(k => { s.empSections[k] = ren(s.empSections[k]); });
+    Object.values(s.data || {}).forEach(day => {
+      Object.keys(day).forEach(sec => {
+        const t = ren(sec);
+        if (t !== sec) { day[t] = (day[t] || []).concat(day[sec]); delete day[sec]; }
+      });
+    });
+  });
 }
 
 /* v3: أسماء الأقسام الرسمية + صيغة الجداول الجديدة */
@@ -313,11 +337,10 @@ function renderEmployeesList() {
   }
   let html = "";
   emps.forEach(emp => {
-    const groupName = emp.group ? (getGroups()[emp.group]?.name || emp.group) : "بدون قروب";
     html += `<div class="emp-mini-row">
       <div class="emp-info">
         <b>${emp.name}</b><br>
-        الرقم: ${emp.id} | القسم: ${emp.section} | ${groupName}
+        الرقم: ${emp.id} | القسم: ${emp.section}
       </div>
       <div class="emp-actions">
         <button class="small warning" onclick="editEmployee('${emp.id}')">✏️</button>
@@ -355,7 +378,7 @@ function editEmployee(empId) {
   populateSectionDropdown();
   populateGroupDropdown();
   document.getElementById("empFormSection").value = emp.section;
-  document.getElementById("empFormGroup").value = emp.group || "";
+  const gSel = document.getElementById("empFormGroup"); if (gSel) gSel.value = emp.group || "";
   document.getElementById("empFormStatus").innerHTML = "";
   document.getElementById("empFormModal").classList.add("active");
 }
@@ -373,6 +396,7 @@ function populateSectionDropdown() {
 
 function populateGroupDropdown() {
   const sel = document.getElementById("empFormGroup");
+  if (!sel) return; // القروبات أُزيلت من الواجهة (المناوبات تُقرأ من جدول المختبر)
   sel.innerHTML = `<option value="">بدون قروب</option>`;
   Object.keys(getGroups()).forEach(gId => {
     const opt = document.createElement("option");
@@ -390,7 +414,8 @@ function saveEmployee() {
   const name = document.getElementById("empFormName").value.trim();
   const id = document.getElementById("empFormId").value.trim();
   const section = document.getElementById("empFormSection").value;
-  const group = document.getElementById("empFormGroup").value;
+  const gEl = document.getElementById("empFormGroup");
+  const group = gEl ? gEl.value : "";
   const statusDiv = document.getElementById("empFormStatus");
   
   if (!name) { statusDiv.innerHTML = `<div class="alert danger">❌ الاسم مطلوب</div>`; return; }
@@ -404,7 +429,7 @@ function saveEmployee() {
     if (!emp) { statusDiv.innerHTML = `<div class="alert danger">❌ لم يتم العثور على الموظف</div>`; return; }
     emp.name = name;
     emp.section = section;
-    emp.group = group ? parseInt(group) : null;
+    if (gEl) emp.group = group ? parseInt(group) : null;
   } else {
     if (state.employees.find(e => e.id === id)) {
       statusDiv.innerHTML = `<div class="alert danger">❌ الرقم الوظيفي موجود مسبقاً</div>`;
@@ -546,6 +571,7 @@ function deleteSection(secName) {
 /* ===== 8. إدارة القروبات ===== */
 function renderGroupsList() {
   const container = document.getElementById("groupsList");
+  if (!container) return;
   const groups = getGroups();
   let html = "";
   Object.keys(groups).forEach(gId => {
@@ -625,17 +651,44 @@ function deleteGroup(gId) {
 /* ===== 9. عرض الروتيشن ===== */
 function shortName(n) { return String(n).split(" ").slice(0, 2).join(" "); }
 
+// يستخرج المناوبين من الجدول المرفوع نفسه (مسائي/ليلي/صباح الويكند/شفتات رمضان)
+function rotationFromSchedule(monthKey) {
+  const s = state.schedules[monthKey];
+  if (!s || !s.codes) return null;
+  const sets = { E: new Set(), N: new Set(), WE: new Set(), R2: new Set(), R3: new Set(), R4: new Set() };
+  Object.keys(s.codes).forEach(dk => {
+    const d = parseLocalDate(dk); const we = d.getDay() === 5 || d.getDay() === 6;
+    Object.entries(s.codes[dk]).forEach(([k, c]) => {
+      const g = shiftGroup(c, we);
+      if (g && sets[g]) sets[g].add(k);
+    });
+  });
+  const nm = set => Array.from(set).map(k => shortName(s.empNames[k] || k));
+  return { E: nm(sets.E), N: nm(sets.N), WE: nm(sets.WE), R2: nm(sets.R2), R3: nm(sets.R3), R4: nm(sets.R4) };
+}
+
 function renderRotationView() {
   const container = document.getElementById("rotationView");
-  const months = generateRotationTimeline(6);
+  const months = generateRotationTimeline(12);
+  const pad = n => String(n).padStart(2, "0");
   let html = "";
   months.forEach((r, i) => {
-    html += `<div class="rotation-view-card ${i === 0 ? 'current' : ''}">
-      <div class="month-name">${r.displayName}</div>
-      <div class="shift-line">🌙 مسائي: <b>${r.evening.map(shortName).join(" - ")}</b></div>
-      <div class="shift-line">⭐ ليلي: <b>${r.night.map(shortName).join(" - ")}</b></div>
-      <div class="shift-line">📅 ويكند: <b>${r.weekendMorning.map(shortName).join(" - ")}</b></div>
-    </div>`;
+    const fs = rotationFromSchedule(`${r.year}-${pad(r.monthNum)}`);
+    const line = (icon, label, list) => list && list.length ? `<div class="shift-line">${icon} ${label}: <b>${list.join(" - ")}</b></div>` : "";
+    if (fs) {
+      html += `<div class="rotation-view-card ${i === 0 ? 'current' : ''}">
+        <div class="month-name">${r.displayName} <small style="color:#27ae60;">✓ من الجدول</small></div>
+        ${line("🌙", "مسائي", fs.E)}${line("⭐", "ليلي", fs.N)}${line("📅", "ويكند", fs.WE)}
+        ${line("🌇", "رمضان R2", fs.R2)}${line("🌃", "رمضان R3", fs.R3)}${line("🌅", "رمضان R4", fs.R4)}
+      </div>`;
+    } else if (i < 6) {
+      html += `<div class="rotation-view-card ${i === 0 ? 'current' : ''}">
+        <div class="month-name">${r.displayName} <small style="color:#e67e22;">تقديري — ارفع جدول الشهر</small></div>
+        <div class="shift-line">🌙 مسائي: <b>${r.evening.map(shortName).join(" - ")}</b></div>
+        <div class="shift-line">⭐ ليلي: <b>${r.night.map(shortName).join(" - ")}</b></div>
+        <div class="shift-line">📅 ويكند: <b>${r.weekendMorning.map(shortName).join(" - ")}</b></div>
+      </div>`;
+    }
   });
   container.innerHTML = html;
 }
@@ -645,6 +698,7 @@ let currentEditMonthIdx = 0;
 function renderMonthSelector() {
   const rot = getActiveRotation();
   const container = document.getElementById("monthSelector");
+  if (!container) return; // تعديل الروتيشن أُزيل: الروتيشن يُقرأ من جدول المختبر
   const monthNames = ["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"];
   let html = "";
   rot.forEach((r, idx) => {
@@ -663,6 +717,7 @@ function selectEditMonth(idx) {
 function renderMonthEditPanels() {
   const rot = getActiveRotation();
   const container = document.getElementById("monthEditPanels");
+  if (!container) return;
   const monthNames = ["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"];
   const candidateEmps = getEmployees().filter(e => !e.noLeave && e.role === "فني");
   const has = (list, e) => list.some(n => n === e.name || e.name.includes(n));
@@ -888,8 +943,8 @@ function normJobNo(x) { return String(x || "").trim().replace(/^0+/, ""); }
 function resolveSectionName(raw) {
   const sections = getSections();
   if (!raw) return null;
-  if (sections[raw]) return raw;
   if (SECTION_RENAMES[raw] && sections[SECTION_RENAMES[raw]]) return SECTION_RENAMES[raw];
+  if (sections[raw]) return raw;
   const norm = t => String(t).toUpperCase().replace(/[^A-Z]/g, "");
   return Object.keys(sections).find(k => norm(k) === norm(raw)) || null;
 }
@@ -938,7 +993,7 @@ function parseScheduleRows(rows, monthInfo, fileName) {
   dayCols.forEach(dc => { data[dateKey(dc.day)] = {}; codes[dateKey(dc.day)] = {}; });
 
   const emps = getEmployees();
-  const empSections = {}, empNames = {};
+  const empSections = {}, empNames = {}, empSecRaw = {};
   let matched = 0, count = 0, newSections = [];
 
   for (let i = hIdx + 1; i < rows.length; i++) {
@@ -965,6 +1020,7 @@ function parseScheduleRows(rows, monthInfo, fileName) {
     }
 
     empSections[key] = sectionKey;
+    empSecRaw[key] = csvSection;
     empNames[key] = emp ? emp.name : csvName;
 
     dayCols.forEach(dc => {
@@ -982,7 +1038,7 @@ function parseScheduleRows(rows, monthInfo, fileName) {
 
   const replaced = !!state.schedules[monthKey];
   state.schedules[monthKey] = {
-    data, codes, empSections, empNames,
+    data, codes, empSections, empNames, empSecRaw,
     format: 2,
     uploadedAt: new Date().toISOString(),
     fileName: fileName,
@@ -1265,6 +1321,18 @@ function keysOnLeave(dateKey, sched, exceptEmpId) {
   return set;
 }
 
+// قسم الموظف (مجموعة التغطية) حسب جدول الشهر، وإلا القسم المسجل في بياناته
+function schedSectionOf(emp, dateKey) {
+  const sched = state.schedules[String(dateKey).substring(0, 7)];
+  const k = sched && sched.empSections ? empScheduleKey(emp, sched) : null;
+  return k ? sched.empSections[k] : emp.section;
+}
+function schedSectionLabel(emp, dateKey) {
+  const sched = state.schedules[String(dateKey).substring(0, 7)];
+  const k = sched && sched.empSections ? empScheduleKey(emp, sched) : null;
+  return k ? ((sched.empSecRaw && sched.empSecRaw[k]) || sched.empSections[k]) : emp.section;
+}
+
 function checkDayForEmp(emp, dateKey) {
   const blocked = reason => ({ allowed: false, reason, requiresCover: false, shiftType: null });
   const monthKey = dateKey.substring(0, 7);
@@ -1299,15 +1367,17 @@ function checkDayForEmp(emp, dateKey) {
   }
 
   const section = sched.empSections[myKey];
+  const raw = (sched.empSecRaw && sched.empSecRaw[myKey]) || section;
+  const secLabel = raw !== section ? `${raw} ضمن ${section}` : section;
   const min = getSections()[section]?.min || 1;
   const inSection = working.filter(k => sched.empSections[k] === section);
   const remain = inSection.length - 1;
   if (remain < min) {
-    return { allowed: false, reason: `صباحي ${section}: سيبقى ${remain} (الحد الأدنى ${min})`, requiresCover: false, shiftType: "M" };
+    return { allowed: false, reason: `صباحي ${secLabel}: سيبقى ${remain} (الحد الأدنى ${min})`, requiresCover: false, shiftType: "M" };
   } else if (remain === min) {
-    return { allowed: true, reason: `صباحي ${section}: سيبقى ${remain} = الحد الأدنى - يُسمح مع إقرار`, requiresCover: true, shiftType: "M" };
+    return { allowed: true, reason: `صباحي ${secLabel}: سيبقى ${remain} = الحد الأدنى - يُسمح مع إقرار`, requiresCover: true, shiftType: "M" };
   }
-  return { allowed: true, reason: `صباحي ${section}: سيبقى ${remain} (الحد الأدنى ${min})`, requiresCover: false, shiftType: "M" };
+  return { allowed: true, reason: `صباحي ${secLabel}: سيبقى ${remain} (الحد الأدنى ${min})`, requiresCover: false, shiftType: "M" };
 }
 
 function getShiftName(type) {
@@ -1385,10 +1455,11 @@ function simulateLeave() {
       return;
     }
 
+    const mySec = schedSectionOf(emp, from);
     const sameSectionOnLeave = state.leaveLog.filter(log => {
       if (log.empId === emp.id) return false;
       const otherEmp = getEmployees().find(e => e.id === log.empId);
-      if (!otherEmp || otherEmp.section !== emp.section) return false;
+      if (!otherEmp || schedSectionOf(otherEmp, from) !== mySec) return false;
       const lf = parseLocalDate(log.from), lt = parseLocalDate(log.to);
       if (!lf || !lt) return false;
       return (d1 <= lt && d2 >= lf);
@@ -1403,7 +1474,7 @@ function simulateLeave() {
     let html = `<div class="alert ${blockedDays.length > 0 ? 'danger' : (requiresCover ? 'warning' : 'success')}">`;
     
     html += `<b>الموظف:</b> ${emp.name}<br>`;
-    html += `<b>القسم:</b> ${emp.section}<br>`;
+    html += `<b>القسم:</b> ${schedSectionLabel(emp, from)}<br>`;
     html += `<b>النوع:</b> ${type === "emergency" ? "اضطرارية" : "اعتيادية"}<br>`;
     html += `<b>المدة:</b> ${days} يوم (${formatArabicDate(from)} → ${formatArabicDate(to)})<br><br>`;
 
@@ -1431,8 +1502,8 @@ function simulateLeave() {
       if (requiresCover) {
         // تغطية الشفتات (مسائي/ليلي/ويكند) من أي موظف، وتغطية الصباح من نفس القسم أولاً
         const needsShiftCover = dayResults.some(d => d.requiresCover && d.shiftType && d.shiftType !== "M");
-        const sameSec = getEmployees().filter(e => e.id !== emp.id && !e.noLeave && e.section === emp.section);
-        const others = getEmployees().filter(e => e.id !== emp.id && !e.noLeave && e.section !== emp.section);
+        const sameSec = getEmployees().filter(e => e.id !== emp.id && !e.noLeave && schedSectionOf(e, from) === mySec);
+        const others = getEmployees().filter(e => e.id !== emp.id && !e.noLeave && schedSectionOf(e, from) !== mySec);
         const coverEmps = needsShiftCover ? sameSec.concat(others) : sameSec;
         if (coverEmps.length === 0) {
           html += `<div class="alert danger">⚠️ لا يوجد موظف بديل في نفس القسم.</div>`;
@@ -1905,8 +1976,7 @@ function populateFilterSectionDropdown() {
 function getEmpStatus(emp) {
   if (emp.noLeave) return { text: "—", color: "blue" };
   if (emp.fixedMorning) return { text: "صباحي ثابت", color: "green" };
-  if (emp.group) return { text: getGroups()[emp.group]?.name || "قروب", color: "purple" };
-  return { text: "عادي", color: "blue" };
+  return { text: "مناوبات حسب الجدول", color: "purple" };
 }
 
 function renderEmployees() {
@@ -1992,6 +2062,66 @@ function updateSummary() {
   `;
 }
 
+/* ===== الربط مع تطبيق جدول المختبر (Lab-Schedule-Pro) =====
+   تطبيق الجدول ينشر الأشهر المعتمدة في labScheduleExport (ويُزامنها مع السحابة)،
+   وهنا نجلبها تلقائياً: من السحابة إن توفر المفتاح، وإلا من نفس الجهاز */
+const SCHED_EXPORT_KEY = "labScheduleExport";
+async function fetchScheduleExport() {
+  let best = null;
+  try { const l = JSON.parse(localStorage.getItem(SCHED_EXPORT_KEY) || "null"); if (l && l.months) best = l; } catch (e) {}
+  try {
+    const tok = sessionStorage.getItem("labsync.tok");
+    let cfg = null;
+    try { cfg = JSON.parse(localStorage.getItem("labsync_cfg") || "null") || JSON.parse(localStorage.getItem("haqiba_cfg") || "null"); } catch (e) {}
+    if (tok && cfg && cfg.owner) {
+      const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/lab-data/contents/apps/schedules.json?t=${Date.now()}`,
+        { cache: "no-store", headers: { "Authorization": "Bearer " + tok, "Accept": "application/vnd.github+json" } });
+      if (res.ok) {
+        const j = await res.json();
+        const txt = new TextDecoder().decode(Uint8Array.from(atob(String(j.content || "").replace(/\s/g, "")), c => c.charCodeAt(0)));
+        const doc = JSON.parse(txt);
+        const raw = doc && doc.data ? doc.data[SCHED_EXPORT_KEY] : null;
+        const ex = raw ? JSON.parse(raw) : null;
+        if (ex && ex.months && (!best || (ex.updatedAt || 0) > (best.updatedAt || 0))) best = ex;
+      }
+    }
+  } catch (e) { console.warn("fetchScheduleExport:", e); }
+  return best;
+}
+
+let scheduleSyncBusy = false;
+async function syncFromScheduleApp(manual) {
+  if (scheduleSyncBusy) return;
+  scheduleSyncBusy = true;
+  try {
+    const ex = await fetchScheduleExport();
+    if (!ex) {
+      if (manual) setStatus("warning", "⚠️ لا توجد بيانات منشورة من تطبيق جدول المختبر بعد. افتح تطبيق الجدول مرة واحدة (مع المزامنة) ثم أعد المحاولة.");
+      return;
+    }
+    const link = state.scheduleLink || {};
+    if (!manual && (link.updatedAt || 0) >= (ex.updatedAt || 0)) return;
+    detectedNewEmployees = []; detectedNewSections = [];
+    const keys = Object.keys(ex.months).sort();
+    const errs = [];
+    keys.forEach(mk => {
+      const [y, m] = mk.split("-").map(Number);
+      const n = new Date(y, m, 0).getDate();
+      const header = ["NAME", "JOB NO.", "SECTION"].concat(Array.from({ length: n }, (_, i) => String(i + 1)));
+      const rows = [header].concat((ex.months[mk].rows || []).map(r => r.map(c => String(c == null ? "" : c).trim())));
+      const r = parseScheduleRows(rows, { year: y, month: m }, "تطبيق جدول المختبر");
+      if (!r.success) errs.push(`❌ ${mk}: ${r.msg}`);
+    });
+    state.scheduleLink = { updatedAt: ex.updatedAt || Date.now(), months: keys.length, at: Date.now() };
+    saveState();
+    renderUploadedSchedules(); renderSettingsSchedules(); updateSummary(); updateDateLimits();
+    const when = new Date(ex.updatedAt || Date.now()).toLocaleString("ar-SA-u-ca-gregory", { dateStyle: "medium", timeStyle: "short" });
+    setStatus(errs.length ? "warning" : "success",
+      `🔗 تم جلب ${keys.length - errs.length} شهر من تطبيق جدول المختبر (${formatArabicDate(keys[0] + "-01").replace(/^1 /, "")} → ${formatArabicDate(keys[keys.length - 1] + "-01").replace(/^1 /, "")}) — آخر تعديل في الجدول: ${when}` + (errs.length ? "<br>" + errs.join("<br>") : ""));
+    if (detectedNewEmployees.length > 0 || detectedNewSections.length > 0) showNewDetected();
+  } finally { scheduleSyncBusy = false; }
+}
+
 // ====== التهيئة الأولية عند تحميل الصفحة ======
 function init() {
   loadState();
@@ -2017,6 +2147,12 @@ function init() {
   const leaveTo = document.getElementById("leaveTo");
   if (leaveFrom && !leaveFrom.value) leaveFrom.value = today;
   if (leaveTo && !leaveTo.value) leaveTo.value = today;
+
+  // جلب تلقائي من تطبيق الجدول: الآن، وبعد فتح القفل، وعند الرجوع للتطبيق
+  setTimeout(() => syncFromScheduleApp(false), 600);
+  setTimeout(() => syncFromScheduleApp(false), 4000);
+  window.addEventListener("labsync:unlocked", () => setTimeout(() => syncFromScheduleApp(false), 800));
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncFromScheduleApp(false); });
 }
 
 // إغلاق النوافذ عند النقر خارجها
