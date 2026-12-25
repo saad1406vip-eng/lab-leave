@@ -1975,6 +1975,13 @@ function populateFilterSectionDropdown() {
 
 function getEmpStatus(emp) {
   if (emp.noLeave) return { text: "—", color: "blue" };
+  // نوع المناوبات من تطبيق جدول المختبر (إن توفر)، وإلا من بيانات الموظف هنا
+  const st = state.scheduleStaff && state.scheduleStaff[String(emp.id).replace(/^0+/, "")];
+  if (st) {
+    if (st.duty === "none") return { text: "صباحي ثابت", color: "green" };
+    if (st.duty === "weekend") return { text: "ويكند فقط", color: "yellow" };
+    return { text: "مناوبات حسب الجدول", color: "purple" };
+  }
   if (emp.fixedMorning) return { text: "صباحي ثابت", color: "green" };
   return { text: "مناوبات حسب الجدول", color: "purple" };
 }
@@ -2113,6 +2120,11 @@ async function syncFromScheduleApp(manual) {
       if (!r.success) errs.push(`❌ ${mk}: ${r.msg}`);
     });
     state.scheduleLink = { updatedAt: ex.updatedAt || Date.now(), months: keys.length, at: Date.now() };
+    if (ex.staff) {
+      state.scheduleStaff = {};
+      Object.entries(ex.staff).forEach(([job, v]) => { state.scheduleStaff[String(job).replace(/^0+/, "")] = v; });
+    }
+    if (typeof renderEmployees === "function") renderEmployees();
     saveState();
     renderUploadedSchedules(); renderSettingsSchedules(); updateSummary(); updateDateLimits();
     const when = new Date(ex.updatedAt || Date.now()).toLocaleString("ar-SA-u-ca-gregory", { dateStyle: "medium", timeStyle: "short" });
